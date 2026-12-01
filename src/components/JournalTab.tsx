@@ -568,20 +568,31 @@ export const JournalTab: React.FC<JournalTabProps> = ({
 
                         {/* SL / TP (R:R) */}
                         <td className="py-3 px-4 whitespace-nowrap font-mono-numbers">
-                          <div className="flex items-center gap-1.5 text-[11px]">
-                            <span className="text-rose-400">${trade.stopLoss.toLocaleString()}</span>
-                            <span className="text-slate-600">/</span>
-                            <span className="text-emerald-400">${trade.takeProfit.toLocaleString()}</span>
-                          </div>
-                          <div className="text-[10px] text-cyan-400 font-bold mt-0.5">
-                            1:{trade.riskReward}
-                          </div>
+                          {trade.stopLoss > 0 || trade.takeProfit > 0 ? (
+                            <>
+                              <div className="flex items-center gap-1.5 text-[11px]">
+                                <span className="text-rose-400">${trade.stopLoss.toLocaleString()}</span>
+                                <span className="text-slate-600">/</span>
+                                <span className="text-emerald-400">${trade.takeProfit.toLocaleString()}</span>
+                              </div>
+                              {trade.riskReward > 0 && (
+                                <div className="text-[10px] text-cyan-400 font-bold mt-0.5">
+                                  1:{trade.riskReward}
+                                </div>
+                              )}
+                            </>
+                          ) : (
+                            <span className="text-slate-600">-</span>
+                          )}
                         </td>
 
                         {/* Margin & Leverage */}
                         <td className="py-3 px-4 whitespace-nowrap font-mono-numbers text-slate-300">
                           <div>${trade.margin.toLocaleString()}</div>
-                          <div className="text-[10px] text-slate-500">{trade.leverage}x</div>
+                          <div className="text-[10px] text-slate-500">
+                            {trade.coinAmount ? `${trade.coinAmount} ${trade.coin} • ` : ''}
+                            {trade.leverage}x
+                          </div>
                         </td>
 
                         {/* PnL */}

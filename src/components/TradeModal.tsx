@@ -1,17 +1,12 @@
 import React, { useState, useEffect } from 'react';
 import { Trade, CoinSymbol, PositionType, TradeStatus, MarketTicker } from '../types';
-import { calculateTradePnL, calculateRiskReward } from '../utils/analytics';
+import { calculateTradePnL } from '../utils/analytics';
 import {
   X,
   TrendingUp,
   TrendingDown,
   Calculator,
-  ShieldAlert,
-  Target,
-  Sparkles,
-  DollarSign,
   Calendar,
-  AlertCircle,
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
 
@@ -63,37 +58,21 @@ export const TradeModal: React.FC<TradeModalProps> = ({
     return found ? parseFloat(found.lastPrice.toFixed(2)) : 0;
   };
 
+  const getDefaultCoinAmount = (target: CoinSymbol) => (target === 'BTC' ? 0.01 : 5);
+
   const [coin, setCoin] = useState<CoinSymbol>(defaultCoin);
   const [type, setType] = useState<PositionType>('LONG');
   const [status, setStatus] = useState<TradeStatus>('OPEN');
   const [entryPrice, setEntryPrice] = useState<number>(defaultPrice || getLivePriceForCoin(defaultCoin));
   const [exitPrice, setExitPrice] = useState<number | undefined>(undefined);
-  const [stopLoss, setStopLoss] = useState<number>(0);
-  const [takeProfit, setTakeProfit] = useState<number>(0);
-  const [margin, setMargin] = useState<number>(300);
-  const [leverage, setLeverage] = useState<number>(10);
-  const [fee, setFee] = useState<number>(5.0);
+  const [marginMode, setMarginMode] = useState<'COIN' | 'USD'>('USD');
+  const [marginInput, setMarginInput] = useState<number>(100);
+  const [leverage, setLeverage] = useState<number>(20);
   const [openDate, setOpenDate] = useState<string>(new Date().toISOString().slice(0, 16));
-  const [closeDate, setCloseDate] = useState<string>('');
   const [reason, setReason] = useState<string>(defaultReason || PRESET_REASONS[0]);
   const [customReason, setCustomReason] = useState<string>('');
   const [feedback, setFeedback] = useState<string>('');
   const [pnlManual, setPnlManual] = useState<number | null>(null);
-
-  const applyDefaultSlTp = (priceVal: number, posType: PositionType) => {
-    if (priceVal <= 0) {
-      setStopLoss(0);
-      setTakeProfit(0);
-      return;
-    }
-    if (posType === 'LONG') {
-      setStopLoss(parseFloat((priceVal * 0.985).toFixed(2)));
-      setTakeProfit(parseFloat((priceVal * 1.03).toFixed(2)));
-    } else {
-      setStopLoss(parseFloat((priceVal * 1.015).toFixed(2)));
-      setTakeProfit(parseFloat((priceVal * 0.97).toFixed(2)));
-    }
-  };
 
   // Initialize form when editing or modal opens
   useEffect(() => {
@@ -103,13 +82,10 @@ export const TradeModal: React.FC<TradeModalProps> = ({
       setStatus(editingTrade.status);
       setEntryPrice(editingTrade.entryPrice);
       setExitPrice(editingTrade.exitPrice);
-      setStopLoss(editingTrade.stopLoss);
-      setTakeProfit(editingTrade.takeProfit);
-      setMargin(editingTrade.margin);
+      setMarginMode('USD');
+      setMarginInput(editingTrade.margin);
       setLeverage(editingTrade.leverage);
-      setFee(editingTrade.fee);
       setOpenDate(new Date(editingTrade.openDate).toISOString().slice(0, 16));
-      setCloseDate(editingTrade.closeDate ? new Date(editingTrade.closeDate).toISOString().slice(0, 16) : '');
       setReason(editingTrade.reason);
       setCustomReason(editingTrade.customReason || '');
       setFeedback(editingTrade.feedback || '');
@@ -118,14 +94,12 @@ export const TradeModal: React.FC<TradeModalProps> = ({
       const initPrice = defaultPrice && defaultPrice > 0 ? defaultPrice : getLivePriceForCoin(defaultCoin);
       setCoin(defaultCoin);
       setEntryPrice(initPrice);
-      applyDefaultSlTp(initPrice, type);
       setExitPrice(undefined);
       setStatus('OPEN');
-      setMargin(400);
-      setLeverage(10);
-      setFee(5);
+      setMarginMode('USD');
+      setMarginInput(100);
+      setLeverage(20);
       setOpenDate(new Date().toISOString().slice(0, 16));
-      setCloseDate('');
       setReason(defaultReason || PRESET_REASONS[0]);
       setCustomReason('');
       setFeedback('');
@@ -139,56 +113,66 @@ export const TradeModal: React.FC<TradeModalProps> = ({
       const live = getLivePriceForCoin(coin);
       if (live > 0) {
         setEntryPrice(live);
-        applyDefaultSlTp(live, type);
       }
     }
-  }, [marketData, isOpen, editingTrade, coin, entryPrice, type]);
+  }, [marketData, isOpen, editingTrade, coin, entryPrice]);
 
   if (!isOpen) return null;
 
-  // Realtime calculated values
-  const riskReward = calculateRiskReward(type, entryPrice, stopLoss, takeProfit);
+  // Hitung Modal USD berdasarkan pilihan unit (COIN atau USD)
+  const effectiveMarginUSD =
+    marginMode === 'USD'
+      ? marginInput
+      : entryPrice > 0
+      ? marginInput * entryPrice
+      : 0;
+
+  const leveragedPositionUSD = effectiveMarginUSD * leverage;
+  const leveragedCoinQty =
+    marginMode === 'COIN'
+      ? marginInput * leverage
+      : entryPrice > 0
+      ? leveragedPositionUSD / entryPrice
+      : 0;
+
+  const handleMarginModeSwitch = (targetMode: 'COIN' | 'USD') => {
+    if (targetMode === marginMode) return;
+    if (targetMode === 'COIN') {
+      const converted =
+        entryPrice > 0 && marginInput > 0
+          ? parseFloat((marginInput / entryPrice).toFixed(4))
+          : getDefaultCoinAmount(coin);
+      setMarginInput(converted);
+    } else {
+      const converted =
+        entryPrice > 0 && marginInput > 0
+          ? parseFloat((marginInput * entryPrice).toFixed(2))
+          : 100;
+      setMarginInput(converted);
+    }
+    setMarginMode(targetMode);
+  };
 
   let calculatedPnl = 0;
   let calculatedPnlPercent = 0;
 
-  if (exitPrice && exitPrice > 0) {
-    const calc = calculateTradePnL(type, entryPrice, exitPrice, margin, leverage, fee);
+  if (exitPrice && exitPrice > 0 && entryPrice > 0 && effectiveMarginUSD > 0) {
+    const calc = calculateTradePnL(type, entryPrice, exitPrice, effectiveMarginUSD, leverage, 0);
     calculatedPnl = calc.pnl;
     calculatedPnlPercent = calc.pnlPercent;
   } else if (pnlManual !== null && status !== 'OPEN') {
     calculatedPnl = pnlManual;
-    calculatedPnlPercent = margin > 0 ? (pnlManual / margin) * 100 : 0;
+    calculatedPnlPercent = effectiveMarginUSD > 0 ? (pnlManual / effectiveMarginUSD) * 100 : 0;
   }
 
   const handleStatusChange = (newStatus: TradeStatus) => {
     setStatus(newStatus);
-    if (newStatus === 'WIN') {
-      // If win and exit price is empty, prefill with TP
-      if (!exitPrice && takeProfit) {
-        setExitPrice(takeProfit);
-      }
-      if (!closeDate) {
-        setCloseDate(new Date().toISOString().slice(0, 16));
-      }
-    } else if (newStatus === 'LOSS') {
-      // If loss and exit price empty, prefill with SL
-      if (!exitPrice && stopLoss) {
-        setExitPrice(stopLoss);
-      }
-      if (!closeDate) {
-        setCloseDate(new Date().toISOString().slice(0, 16));
-      }
-    } else if (newStatus === 'BEP') {
-      if (!exitPrice) {
+    if (newStatus === 'BEP') {
+      if (!exitPrice && entryPrice > 0) {
         setExitPrice(entryPrice);
-      }
-      if (!closeDate) {
-        setCloseDate(new Date().toISOString().slice(0, 16));
       }
     } else if (newStatus === 'OPEN') {
       setExitPrice(undefined);
-      setCloseDate('');
     }
   };
 
@@ -196,9 +180,9 @@ export const TradeModal: React.FC<TradeModalProps> = ({
     e.preventDefault();
 
     let finalStatus = status;
-    let finalExitPrice = exitPrice;
-    let finalPnL = calculatedPnl;
-    let finalPnLPercent = calculatedPnlPercent;
+    const finalExitPrice = exitPrice;
+    const finalPnL = calculatedPnl;
+    const finalPnLPercent = calculatedPnlPercent;
 
     if (finalExitPrice && finalExitPrice > 0 && finalStatus === 'OPEN') {
       if (finalPnL > 0) finalStatus = 'WIN';
@@ -224,19 +208,20 @@ export const TradeModal: React.FC<TradeModalProps> = ({
       type,
       entryPrice: Number(entryPrice),
       exitPrice: finalExitPrice ? Number(finalExitPrice) : undefined,
-      stopLoss: Number(stopLoss),
-      takeProfit: Number(takeProfit),
-      margin: Number(margin),
+      stopLoss: 0,
+      takeProfit: 0,
+      coinAmount: marginMode === 'COIN' ? parseFloat(marginInput.toFixed(6)) : undefined,
+      margin: parseFloat(effectiveMarginUSD.toFixed(2)),
       leverage: Number(leverage),
-      fee: Number(fee),
+      fee: 0,
       openDate: new Date(openDate).toISOString(),
-      closeDate: closeDate ? new Date(closeDate).toISOString() : undefined,
+      closeDate: undefined,
       status: finalStatus,
       reason: customReason.trim() ? customReason : reason,
       customReason: customReason.trim() ? customReason : undefined,
       pnl: parseFloat(finalPnL.toFixed(2)),
       pnlPercent: parseFloat(finalPnLPercent.toFixed(2)),
-      riskReward,
+      riskReward: 0,
       feedback,
     };
 
@@ -258,7 +243,7 @@ export const TradeModal: React.FC<TradeModalProps> = ({
                 {editingTrade ? 'Edit Jurnal Transaksi' : 'Catat Transaksi Baru ke Jurnal'}
               </h3>
               <p className="text-xs text-slate-400">
-                Pencatatan manual posisi, alasan teknikal, manajemen risiko & feedback
+                Pencatatan manual posisi, modal koin, konversi leverage USD & feedback
               </p>
             </div>
           </div>
@@ -287,7 +272,6 @@ export const TradeModal: React.FC<TradeModalProps> = ({
                     if (!editingTrade) {
                       const live = getLivePriceForCoin('BTC');
                       setEntryPrice(live);
-                      applyDefaultSlTp(live, type);
                     }
                   }}
                   className={`flex items-center justify-center gap-1.5 py-2 rounded-xl text-xs font-bold transition-all ${
@@ -305,7 +289,6 @@ export const TradeModal: React.FC<TradeModalProps> = ({
                     if (!editingTrade) {
                       const live = getLivePriceForCoin('SOL');
                       setEntryPrice(live);
-                      applyDefaultSlTp(live, type);
                     }
                   }}
                   className={`flex items-center justify-center gap-1.5 py-2 rounded-xl text-xs font-bold transition-all ${
@@ -361,15 +344,15 @@ export const TradeModal: React.FC<TradeModalProps> = ({
                 className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs font-semibold text-white focus:outline-none focus:border-emerald-500"
               >
                 <option value="OPEN">🔵 OPEN (Posisi Berjalan)</option>
-                <option value="WIN">🟢 WIN (Profit Target)</option>
-                <option value="LOSS">🔴 LOSS (Kena Stop Loss)</option>
+                <option value="WIN">🟢 WIN (Profit)</option>
+                <option value="LOSS">🔴 LOSS (Loss)</option>
                 <option value="BEP">⚪ BEP (Break Even)</option>
               </select>
             </div>
           </div>
 
-          {/* Row 2: Entry, Exit, Stop Loss, Take Profit */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+          {/* Row 2: Hanya Entry Price dan Exit Price */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label className="block text-xs font-semibold text-slate-400 mb-1">
                 Entry Price ($)
@@ -391,7 +374,7 @@ export const TradeModal: React.FC<TradeModalProps> = ({
               <input
                 type="number"
                 step="any"
-                placeholder={status === 'OPEN' ? 'Opsional jika open' : 'Harga keluar'}
+                placeholder={status === 'OPEN' ? 'Opsional jika masih open' : 'Masukkan harga keluar'}
                 value={exitPrice ?? ''}
                 onChange={(e) =>
                   setExitPrice(e.target.value ? parseFloat(e.target.value) : undefined)
@@ -399,121 +382,144 @@ export const TradeModal: React.FC<TradeModalProps> = ({
                 className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-sm font-mono-numbers font-bold text-white focus:outline-none focus:border-emerald-500"
               />
             </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-rose-400 mb-1 flex items-center gap-1">
-                <ShieldAlert className="w-3 h-3" /> Stop Loss ($)
-              </label>
-              <input
-                type="number"
-                step="any"
-                required
-                value={stopLoss}
-                onChange={(e) => setStopLoss(parseFloat(e.target.value) || 0)}
-                className="w-full bg-slate-950 border border-rose-500/40 rounded-xl px-3 py-2 text-sm font-mono-numbers font-bold text-rose-300 focus:outline-none focus:border-rose-400"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-emerald-400 mb-1 flex items-center gap-1">
-                <Target className="w-3 h-3" /> Take Profit ($)
-              </label>
-              <input
-                type="number"
-                step="any"
-                required
-                value={takeProfit}
-                onChange={(e) => setTakeProfit(parseFloat(e.target.value) || 0)}
-                className="w-full bg-slate-950 border border-emerald-500/40 rounded-xl px-3 py-2 text-sm font-mono-numbers font-bold text-emerald-300 focus:outline-none focus:border-emerald-400"
-              />
-            </div>
           </div>
 
-          {/* Row 3: Margin, Leverage, Fee, R:R calculation */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 bg-slate-950/60 p-3 rounded-xl border border-slate-800/80">
-            <div>
-              <label className="block text-xs font-semibold text-slate-400 mb-1">
-                Modal Margin ($)
-              </label>
-              <input
-                type="number"
-                step="any"
-                min="1"
-                required
-                value={margin}
-                onChange={(e) => setMargin(parseFloat(e.target.value) || 0)}
-                className="w-full bg-slate-900 border border-slate-800 rounded-lg px-2.5 py-1.5 text-xs font-mono-numbers font-bold text-white focus:outline-none focus:border-emerald-500"
-              />
-            </div>
+          {/* Row 3: Pilihan Modal Margin (SOL/BTC atau USD), Leverage & Informasi Konversi */}
+          <div className="bg-slate-950/60 p-3.5 rounded-xl border border-slate-800/80 space-y-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <div className="flex items-center justify-between mb-1.5">
+                  <label className="block text-xs font-semibold text-slate-400">
+                    Modal Margin ({marginMode === 'USD' ? 'USD' : coin})
+                  </label>
+                  <div className="inline-flex p-0.5 rounded-lg bg-slate-900 border border-slate-800">
+                    <button
+                      type="button"
+                      onClick={() => handleMarginModeSwitch('COIN')}
+                      className={`px-2 py-0.5 rounded-md text-[10px] font-bold transition-all cursor-pointer ${
+                        marginMode === 'COIN'
+                          ? 'bg-amber-500 text-slate-950 shadow'
+                          : 'text-slate-400 hover:text-slate-200'
+                      }`}
+                    >
+                      {coin}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleMarginModeSwitch('USD')}
+                      className={`px-2 py-0.5 rounded-md text-[10px] font-bold transition-all cursor-pointer ${
+                        marginMode === 'USD'
+                          ? 'bg-cyan-500 text-slate-950 shadow'
+                          : 'text-slate-400 hover:text-slate-200'
+                      }`}
+                    >
+                      USD
+                    </button>
+                  </div>
+                </div>
+                <div className="relative">
+                  {marginMode === 'USD' && (
+                    <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-bold text-cyan-400">
+                      $
+                    </span>
+                  )}
+                  <input
+                    type="number"
+                    step="any"
+                    min="0.000001"
+                    required
+                    value={marginInput || ''}
+                    onChange={(e) => setMarginInput(parseFloat(e.target.value) || 0)}
+                    placeholder={
+                      marginMode === 'USD'
+                        ? 'Contoh: 100'
+                        : coin === 'BTC'
+                        ? 'Contoh: 0.01'
+                        : 'Contoh: 5'
+                    }
+                    className={`w-full bg-slate-900 border border-slate-800 rounded-lg py-2 text-xs font-mono-numbers font-bold text-white focus:outline-none focus:border-emerald-500 ${
+                      marginMode === 'USD' ? 'pl-7 pr-12' : 'pl-3 pr-14'
+                    }`}
+                  />
+                  <span
+                    className={`absolute right-3 top-1/2 -translate-y-1/2 text-[11px] font-bold ${
+                      marginMode === 'USD' ? 'text-cyan-400' : 'text-amber-400'
+                    }`}
+                  >
+                    {marginMode === 'USD' ? 'USD' : coin}
+                  </span>
+                </div>
+              </div>
 
-            <div>
-              <label className="block text-xs font-semibold text-slate-400 mb-1">
-                Leverage (x)
-              </label>
-              <div className="flex items-center gap-1">
-                <input
-                  type="number"
-                  min="1"
-                  max="125"
-                  required
-                  value={leverage}
-                  onChange={(e) => setLeverage(parseInt(e.target.value) || 1)}
-                  className="w-full bg-slate-900 border border-slate-800 rounded-lg px-2.5 py-1.5 text-xs font-mono-numbers font-bold text-white focus:outline-none focus:border-emerald-500"
-                />
-                <span className="text-xs text-slate-400">x</span>
+              <div>
+                <label className="block text-xs font-semibold text-slate-400 mb-1.5">
+                  Leverage (x)
+                </label>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <div className="relative flex-1 min-w-[68px]">
+                    <input
+                      type="number"
+                      min="1"
+                      max="500"
+                      required
+                      value={leverage}
+                      onChange={(e) =>
+                        setLeverage(Math.min(500, Math.max(1, parseInt(e.target.value, 10) || 1)))
+                      }
+                      className="w-full bg-slate-900 border border-slate-800 rounded-lg pl-2.5 pr-6 py-2 text-xs font-mono-numbers font-bold text-white focus:outline-none focus:border-emerald-500"
+                    />
+                    <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-xs text-slate-400 font-bold">
+                      x
+                    </span>
+                  </div>
+                  {[20, 50, 100, 300, 500].map((lev) => (
+                    <button
+                      key={lev}
+                      type="button"
+                      onClick={() => setLeverage(lev)}
+                      className={`px-2 py-2 rounded-lg text-[11px] font-bold font-mono-numbers border transition-colors cursor-pointer ${
+                        leverage === lev
+                          ? 'bg-emerald-500/20 text-emerald-400 border-emerald-500/40'
+                          : 'bg-slate-900 text-slate-400 border-slate-800 hover:text-slate-200'
+                      }`}
+                    >
+                      {lev}x
+                    </button>
+                  ))}
+                </div>
               </div>
             </div>
 
-            <div>
-              <label className="block text-xs font-semibold text-slate-400 mb-1">
-                Trading Fee ($)
-              </label>
-              <input
-                type="number"
-                step="any"
-                value={fee}
-                onChange={(e) => setFee(parseFloat(e.target.value) || 0)}
-                className="w-full bg-slate-900 border border-slate-800 rounded-lg px-2.5 py-1.5 text-xs font-mono-numbers text-white focus:outline-none focus:border-emerald-500"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-slate-400 mb-1">
-                Risk-to-Reward (R:R)
-              </label>
-              <div className="px-2.5 py-1.5 bg-slate-900 rounded-lg border border-slate-800 text-xs font-bold font-mono-numbers text-cyan-400">
-                {riskReward > 0 ? `1 : ${riskReward}` : '-'}
+            {/* Informasi Konversi USD & Leverage */}
+            <div className="pt-2 border-t border-slate-800/80">
+              <div className="flex items-center justify-between px-3 py-2 rounded-lg bg-emerald-500/5 border border-emerald-500/20">
+                <div className="text-[11px] text-slate-300 font-medium">
+                  Konversi USD ({leverage}x Leverage)
+                </div>
+                <div className="text-right font-mono-numbers">
+                  <div className="text-xs font-extrabold text-emerald-400">
+                    ${leveragedPositionUSD.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                  </div>
+                  <div className="text-[10px] text-slate-400">
+                    Setara {leveragedCoinQty.toLocaleString(undefined, { maximumFractionDigits: 4 })} {coin}
+                  </div>
+                </div>
               </div>
             </div>
           </div>
 
-          {/* Row 4: Dates */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label className="block text-xs font-semibold text-slate-400 mb-1 flex items-center gap-1">
-                <Calendar className="w-3 h-3" /> Waktu Buka Posisi
-              </label>
-              <input
-                type="datetime-local"
-                value={openDate}
-                onChange={(e) => setOpenDate(e.target.value)}
-                required
-                className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-emerald-500"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-slate-400 mb-1 flex items-center gap-1">
-                <Calendar className="w-3 h-3" /> Waktu Tutup Posisi (Jika Close)
-              </label>
-              <input
-                type="datetime-local"
-                value={closeDate}
-                onChange={(e) => setCloseDate(e.target.value)}
-                disabled={status === 'OPEN'}
-                className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-emerald-500 disabled:opacity-40"
-              />
-            </div>
+          {/* Row 4: Waktu Buka Posisi */}
+          <div>
+            <label className="block text-xs font-semibold text-slate-400 mb-1 flex items-center gap-1">
+              <Calendar className="w-3 h-3" /> Waktu Buka Posisi
+            </label>
+            <input
+              type="datetime-local"
+              value={openDate}
+              onChange={(e) => setOpenDate(e.target.value)}
+              required
+              className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-emerald-500"
+            />
           </div>
 
           {/* Row 5: Alasan Masuk (Setup / Strategy) */}
@@ -579,7 +585,7 @@ export const TradeModal: React.FC<TradeModalProps> = ({
             </div>
             <textarea
               rows={2}
-              placeholder="Catat emosi saat trading, kepatuhan stop loss, apakah terburu-buru, atau catatan evaluasi pasca trade..."
+              placeholder="Catat emosi saat trading, kepatuhan rencana trading, apakah terburu-buru, atau catatan evaluasi pasca trade..."
               value={feedback}
               onChange={(e) => setFeedback(e.target.value)}
               className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-amber-500"
@@ -587,24 +593,28 @@ export const TradeModal: React.FC<TradeModalProps> = ({
           </div>
 
           {/* Calculated Output Banner */}
-          <div className="p-3 rounded-xl bg-slate-950 border border-slate-800 flex items-center justify-between">
+          <div className="p-3 rounded-xl bg-slate-950 border border-slate-800 flex flex-wrap items-center justify-between gap-3">
             <div className="text-xs text-slate-400">
-              Posisi Notional: <span className="font-bold text-white">${(margin * leverage).toLocaleString()}</span>
-              {status !== 'OPEN' && (
+              Total Posisi ({leverage}x):{' '}
+              <span className="font-bold font-mono-numbers text-white">
+                ${leveragedPositionUSD.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+              </span>
+              {(status !== 'OPEN' || (exitPrice && exitPrice > 0)) && (
                 <span className="ml-3">
-                  Est. PnL:{' '}
+                  Est. Profit/Loss:{' '}
                   <span
                     className={`font-bold font-mono-numbers ${
                       calculatedPnl >= 0 ? 'text-emerald-400' : 'text-rose-400'
                     }`}
                   >
-                    {calculatedPnl >= 0 ? '+' : ''}${calculatedPnl.toFixed(2)} ({calculatedPnlPercent.toFixed(1)}%)
+                    {calculatedPnl >= 0 ? '+' : ''}${calculatedPnl.toFixed(2)} ({calculatedPnlPercent >= 0 ? '+' : ''}
+                    {calculatedPnlPercent.toFixed(1)}%)
                   </span>
                 </span>
               )}
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 ml-auto">
               <button
                 type="button"
                 onClick={onClose}

@@ -10,6 +10,7 @@ export interface Trade {
   exitPrice?: number;
   stopLoss: number;
   takeProfit: number;
+  coinAmount?: number; // jumlah aset koin yang dijadikan modal margin
   margin: number; // in USD (modal yang dipertaruhkan)
   leverage: number; // e.g., 5, 10, 20
   fee: number; // in USD
