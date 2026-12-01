@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState, useCallback } from 'react';
 import { GripHorizontal, ArrowUpDown } from 'lucide-react';
 
 interface TradingViewChartProps {
-  symbol: 'BTCUSDT' | 'SOLUSDT';
+  symbol: 'BTCUSDT.P' | 'SOLUSDT.P' | string;
   interval?: string;
   height: number;
   onHeightChange: (newHeight: number) => void;
@@ -56,7 +56,7 @@ export const TradingViewChart: React.FC<TradingViewChartProps> = ({
       script.async = true;
       script.innerHTML = JSON.stringify({
         autosize: true,
-        symbol: `BINANCE:${symbol}`,
+        symbol: `MEXC:${symbol}`,
         interval: interval,
         timezone: 'Asia/Jakarta',
         theme: 'dark',

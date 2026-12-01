@@ -1,7 +1,7 @@
 import React, { useEffect, useRef } from 'react';
 
 interface TradingViewTechnicalGaugeProps {
-  symbol: 'BTCUSDT' | 'SOLUSDT';
+  symbol: 'BTCUSDT.P' | 'SOLUSDT.P' | string;
   interval?: '1m' | '5m' | '15m' | '1h' | '4h' | '1D' | '1W';
 }
 
@@ -27,7 +27,7 @@ export const TradingViewTechnicalGauge: React.FC<TradingViewTechnicalGaugeProps>
       width: '100%',
       isTransparent: true,
       height: 420,
-      symbol: `BINANCE:${symbol}`,
+      symbol: `MEXC:${symbol}`,
       showIntervalTabs: true,
       displayMode: 'multiple',
       locale: 'id',
@@ -48,7 +48,7 @@ export const TradingViewTechnicalGauge: React.FC<TradingViewTechnicalGaugeProps>
     <div className="w-full rounded-xl border border-slate-800 bg-slate-900/60 p-2 shadow-xl">
       <div className="px-3 py-2 border-b border-slate-800/80 flex items-center justify-between">
         <span className="text-xs font-semibold text-slate-400 uppercase tracking-wider">
-          Indikator Teknikal TradingView ({symbol})
+          Indikator Teknikal TradingView (MEXC {symbol})
         </span>
         <span className="text-[10px] bg-emerald-500/10 text-emerald-400 px-2 py-0.5 rounded-full border border-emerald-500/20">
           Live Feed

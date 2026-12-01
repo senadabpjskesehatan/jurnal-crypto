@@ -20,10 +20,14 @@ import {
   Monitor,
   Columns,
   Check,
+  RefreshCw,
 } from 'lucide-react';
 
 interface TechnicalAnalysisTabProps {
   marketData: MarketTicker[];
+  isLoadingMarket?: boolean;
+  isWsLive?: boolean;
+  onRefreshMarketData?: () => void;
   onOpenTradeModalForCoin: (coin: 'BTC' | 'SOL', currentPrice: number) => void;
   chartHeight: number;
   onChartHeightChange: (newHeight: number) => void;
@@ -40,6 +44,9 @@ const HEIGHT_PRESETS = [
 
 export const TechnicalAnalysisTab: React.FC<TechnicalAnalysisTabProps> = ({
   marketData,
+  isLoadingMarket = false,
+  isWsLive = false,
+  onRefreshMarketData,
   onOpenTradeModalForCoin,
   chartHeight,
   onChartHeightChange,
@@ -59,91 +66,138 @@ export const TechnicalAnalysisTab: React.FC<TechnicalAnalysisTabProps> = ({
     onFullWidthChange(val);
   };
 
-  const currentTicker = marketData.find((m) => m.coin === activeCoin) || {
-    coin: activeCoin,
-    symbol: activeCoin === 'BTC' ? 'BTCUSDT' : 'SOLUSDT',
-    lastPrice: activeCoin === 'BTC' ? 89450 : 194.8,
-    priceChange: activeCoin === 'BTC' ? 1820 : 7.2,
-    priceChangePercent: activeCoin === 'BTC' ? 2.08 : 3.84,
-    highPrice: activeCoin === 'BTC' ? 90200 : 198.5,
-    lowPrice: activeCoin === 'BTC' ? 87150 : 186.1,
-    volume: activeCoin === 'BTC' ? 38420 : 5820100,
-    quoteVolume: 0,
-    updatedAt: new Date().toISOString(),
-  };
+  const btcTicker = marketData.find((m) => m.coin === 'BTC');
+  const solTicker = marketData.find((m) => m.coin === 'SOL');
+  const currentTicker = marketData.find((m) => m.coin === activeCoin);
 
-  const isPositive = currentTicker.priceChangePercent >= 0;
-  const price = currentTicker.lastPrice;
+  const isPositive = (currentTicker?.priceChangePercent ?? 0) >= 0;
+  const price = currentTicker?.lastPrice ?? 0;
 
   // Calculate dynamic Pivot, Support & Resistance levels for reference
-  const high = currentTicker.highPrice || price * 1.02;
-  const low = currentTicker.lowPrice || price * 0.98;
-  const pivot = (high + low + price) / 3;
-  const r1 = 2 * pivot - low;
-  const s1 = 2 * pivot - high;
-  const r2 = pivot + (high - low);
-  const s2 = pivot - (high - low);
+  const high = currentTicker?.highPrice || price * 1.02;
+  const low = currentTicker?.lowPrice || price * 0.98;
+  const pivot = price > 0 ? (high + low + price) / 3 : 0;
+  const r1 = price > 0 ? 2 * pivot - low : 0;
+  const s1 = price > 0 ? 2 * pivot - high : 0;
+  const r2 = price > 0 ? pivot + (high - low) : 0;
+  const s2 = price > 0 ? pivot - (high - low) : 0;
+
+  const formattedUpdatedTime = currentTicker?.updatedAt
+    ? new Date(currentTicker.updatedAt).toLocaleTimeString('id-ID', {
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+      })
+    : null;
 
   return (
     <div className="space-y-6">
       {/* Top Asset Selector & Header Bar */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 bg-slate-900/80 border border-slate-800 p-4 rounded-2xl backdrop-blur-md">
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
           <div className="flex p-1 bg-slate-950 rounded-xl border border-slate-800">
             <button
               onClick={() => setActiveCoin('BTC')}
-              className={`flex items-center gap-2 px-4 py-2 rounded-lg font-semibold text-sm transition-all cursor-pointer ${
+              className={`flex items-center gap-2 px-3.5 py-2 rounded-lg font-semibold text-sm transition-all cursor-pointer ${
                 activeCoin === 'BTC'
                   ? 'bg-amber-500/20 text-amber-400 border border-amber-500/30 shadow-lg shadow-amber-500/10'
                   : 'text-slate-400 hover:text-slate-200'
               }`}
             >
-              <span className="w-5 h-5 rounded-full bg-amber-500 text-slate-950 font-bold flex items-center justify-center text-xs">
+              <span className="w-5 h-5 rounded-full bg-amber-500 text-slate-950 font-bold flex items-center justify-center text-xs shrink-0">
                 ₿
               </span>
-              Bitcoin (BTC/USDT)
+              <span className="flex items-center gap-1.5 whitespace-nowrap">
+                <span>BTC/USDT Futures</span>
+                <span className="text-[10px] font-bold uppercase px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
+                  MEXC
+                </span>
+              </span>
+              {btcTicker && (
+                <span className="font-mono-numbers text-xs font-bold text-slate-100 bg-slate-900/90 px-2 py-0.5 rounded-md border border-slate-800">
+                  ${btcTicker.lastPrice.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                </span>
+              )}
             </button>
             <button
               onClick={() => setActiveCoin('SOL')}
-              className={`flex items-center gap-2 px-4 py-2 rounded-lg font-semibold text-sm transition-all cursor-pointer ${
+              className={`flex items-center gap-2 px-3.5 py-2 rounded-lg font-semibold text-sm transition-all cursor-pointer ${
                 activeCoin === 'SOL'
                   ? 'bg-purple-500/20 text-purple-400 border border-purple-500/30 shadow-lg shadow-purple-500/10'
                   : 'text-slate-400 hover:text-slate-200'
               }`}
             >
-              <span className="w-5 h-5 rounded-full bg-gradient-to-tr from-cyan-400 to-purple-500 text-slate-950 font-bold flex items-center justify-center text-xs">
+              <span className="w-5 h-5 rounded-full bg-gradient-to-tr from-cyan-400 to-purple-500 text-slate-950 font-bold flex items-center justify-center text-xs shrink-0">
                 ◎
               </span>
-              Solana (SOL/USDT)
+              <span className="flex items-center gap-1.5 whitespace-nowrap">
+                <span>SOL/USDT Futures</span>
+                <span className="text-[10px] font-bold uppercase px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
+                  MEXC
+                </span>
+              </span>
+              {solTicker && (
+                <span className="font-mono-numbers text-xs font-bold text-slate-100 bg-slate-900/90 px-2 py-0.5 rounded-md border border-slate-800">
+                  ${solTicker.lastPrice.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                </span>
+              )}
             </button>
           </div>
 
-          <div className="hidden sm:flex items-center gap-2 pl-2">
+          <div className="hidden sm:flex items-center gap-2 pl-1">
             <span className="relative flex h-2.5 w-2.5">
               <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
               <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-emerald-500"></span>
             </span>
-            <span className="text-xs text-slate-400 font-medium">TradingView Live Feed</span>
+            <div className="flex flex-col">
+              <span className="text-xs text-slate-300 font-medium leading-tight">
+                {isWsLive ? 'Real-Time Stream' : 'Live Market Feed'}
+              </span>
+              {formattedUpdatedTime && (
+                <span className="text-[10px] text-slate-500 font-mono-numbers leading-tight">
+                  Update {formattedUpdatedTime}
+                </span>
+              )}
+            </div>
+            {onRefreshMarketData && (
+              <button
+                type="button"
+                onClick={onRefreshMarketData}
+                title="Segarkan harga real-time"
+                className="p-1.5 rounded-lg bg-slate-950 hover:bg-slate-800 border border-slate-800 text-slate-400 hover:text-emerald-400 transition-colors cursor-pointer"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${isLoadingMarket ? 'animate-spin text-emerald-400' : ''}`} />
+              </button>
+            )}
           </div>
         </div>
 
         {/* Live Asset Stats & Fast Action */}
         <div className="flex flex-wrap items-center gap-4">
-          <div className="text-right">
-            <div className="text-2xl font-bold font-mono-numbers text-white tracking-tight">
-              ${price.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-            </div>
-            <div
-              className={`flex items-center justify-end text-xs font-semibold ${
-                isPositive ? 'text-emerald-400' : 'text-rose-400'
-              }`}
-            >
-              {isPositive ? <TrendingUp className="w-3.5 h-3.5 mr-1" /> : <TrendingDown className="w-3.5 h-3.5 mr-1" />}
-              {isPositive ? '+' : ''}
-              {currentTicker.priceChangePercent.toFixed(2)}% (
-              {isPositive ? '+' : ''}
-              ${currentTicker.priceChange.toFixed(2)})
-            </div>
+          <div className="text-right min-w-[140px]">
+            {currentTicker ? (
+              <>
+                <div className="text-2xl font-bold font-mono-numbers text-white tracking-tight">
+                  ${price.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                </div>
+                <div
+                  className={`flex items-center justify-end text-xs font-semibold font-mono-numbers ${
+                    isPositive ? 'text-emerald-400' : 'text-rose-400'
+                  }`}
+                >
+                  {isPositive ? <TrendingUp className="w-3.5 h-3.5 mr-1" /> : <TrendingDown className="w-3.5 h-3.5 mr-1" />}
+                  {isPositive ? '+' : ''}
+                  {currentTicker.priceChangePercent.toFixed(2)}% (
+                  {isPositive ? '+' : ''}
+                  ${currentTicker.priceChange.toFixed(2)})
+                </div>
+              </>
+            ) : (
+              <div className="flex items-center justify-end gap-2 text-sm text-slate-400 py-1">
+                <RefreshCw className="w-4 h-4 animate-spin text-emerald-400" />
+                <span>Memuat harga...</span>
+              </div>
+            )}
           </div>
 
           <button
@@ -166,7 +220,7 @@ export const TechnicalAnalysisTab: React.FC<TechnicalAnalysisTabProps> = ({
               <Activity className="w-4 h-4 text-emerald-400" />
               <span className="font-semibold">Grafik Interaktif TradingView</span>
               <span className="text-slate-500">|</span>
-              <span className="text-slate-400">Binance Spot: {activeCoin}/USDT</span>
+              <span className="text-slate-400">MEXC Futures: {activeCoin}/USDT.P</span>
             </div>
 
             <div className="flex items-center gap-2">
@@ -219,7 +273,7 @@ export const TechnicalAnalysisTab: React.FC<TechnicalAnalysisTabProps> = ({
 
           {/* Dynamic Height TradingView Chart with Drag Resizer Handle */}
           <TradingViewChart
-            symbol={activeCoin === 'BTC' ? 'BTCUSDT' : 'SOLUSDT'}
+            symbol={activeCoin === 'BTC' ? 'BTCUSDT.P' : 'SOLUSDT.P'}
             interval={chartInterval}
             height={chartHeight}
             onHeightChange={handleHeightChange}
@@ -230,25 +284,25 @@ export const TechnicalAnalysisTab: React.FC<TechnicalAnalysisTabProps> = ({
             <div className="p-3 rounded-xl bg-slate-900/50 border border-slate-800/80">
               <span className="text-[11px] text-slate-400 font-medium">24h Tertinggi</span>
               <p className="text-sm font-bold font-mono-numbers text-slate-100 mt-0.5">
-                ${currentTicker.highPrice.toLocaleString()}
+                {currentTicker ? `$${currentTicker.highPrice.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : '--'}
               </p>
             </div>
             <div className="p-3 rounded-xl bg-slate-900/50 border border-slate-800/80">
               <span className="text-[11px] text-slate-400 font-medium">24h Terendah</span>
               <p className="text-sm font-bold font-mono-numbers text-slate-100 mt-0.5">
-                ${currentTicker.lowPrice.toLocaleString()}
+                {currentTicker ? `$${currentTicker.lowPrice.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : '--'}
               </p>
             </div>
             <div className="p-3 rounded-xl bg-slate-900/50 border border-slate-800/80">
               <span className="text-[11px] text-slate-400 font-medium">24h Volume ({activeCoin})</span>
               <p className="text-sm font-bold font-mono-numbers text-slate-100 mt-0.5">
-                {currentTicker.volume.toLocaleString(undefined, { maximumFractionDigits: 1 })}
+                {currentTicker ? currentTicker.volume.toLocaleString(undefined, { maximumFractionDigits: 1 }) : '--'}
               </p>
             </div>
             <div className="p-3 rounded-xl bg-slate-900/50 border border-slate-800/80">
               <span className="text-[11px] text-slate-400 font-medium">Pivot Point (PP)</span>
               <p className="text-sm font-bold font-mono-numbers text-amber-400 mt-0.5">
-                ${pivot.toFixed(1)}
+                {pivot > 0 ? `$${pivot.toFixed(2)}` : '--'}
               </p>
             </div>
           </div>
@@ -257,7 +311,7 @@ export const TechnicalAnalysisTab: React.FC<TechnicalAnalysisTabProps> = ({
         {/* Right Column (or Bottom in Full Width): TradingView Technical Analysis Gauge & Key Levels */}
         <div className={`space-y-6 ${isFullWidth ? 'grid grid-cols-1 md:grid-cols-2 gap-6 space-y-0 pt-2' : ''}`}>
           <TradingViewTechnicalGauge
-            symbol={activeCoin === 'BTC' ? 'BTCUSDT' : 'SOLUSDT'}
+            symbol={activeCoin === 'BTC' ? 'BTCUSDT.P' : 'SOLUSDT.P'}
           />
 
           {/* Key Support & Resistance Levels Card */}
@@ -275,23 +329,23 @@ export const TechnicalAnalysisTab: React.FC<TechnicalAnalysisTabProps> = ({
             <div className="space-y-2 text-xs font-mono-numbers">
               <div className="flex items-center justify-between p-2 rounded-lg bg-rose-500/10 border border-rose-500/20 text-rose-300">
                 <span className="font-semibold text-rose-400">Resistance 2 (R2)</span>
-                <span className="font-bold">${r2.toFixed(1)}</span>
+                <span className="font-bold">{r2 > 0 ? `$${r2.toFixed(2)}` : '--'}</span>
               </div>
               <div className="flex items-center justify-between p-2 rounded-lg bg-rose-500/5 border border-rose-500/10 text-rose-200">
                 <span className="font-semibold text-rose-300">Resistance 1 (R1)</span>
-                <span className="font-bold">${r1.toFixed(1)}</span>
+                <span className="font-bold">{r1 > 0 ? `$${r1.toFixed(2)}` : '--'}</span>
               </div>
               <div className="flex items-center justify-between p-2 rounded-lg bg-amber-500/10 border border-amber-500/20 text-amber-300">
                 <span className="font-semibold text-amber-400">Pivot Central (P)</span>
-                <span className="font-bold">${pivot.toFixed(1)}</span>
+                <span className="font-bold">{pivot > 0 ? `$${pivot.toFixed(2)}` : '--'}</span>
               </div>
               <div className="flex items-center justify-between p-2 rounded-lg bg-emerald-500/5 border border-emerald-500/10 text-emerald-200">
                 <span className="font-semibold text-emerald-300">Support 1 (S1)</span>
-                <span className="font-bold">${s1.toFixed(1)}</span>
+                <span className="font-bold">{s1 > 0 ? `$${s1.toFixed(2)}` : '--'}</span>
               </div>
               <div className="flex items-center justify-between p-2 rounded-lg bg-emerald-500/10 border border-emerald-500/20 text-emerald-300">
                 <span className="font-semibold text-emerald-400">Support 2 (S2)</span>
-                <span className="font-bold">${s2.toFixed(1)}</span>
+                <span className="font-bold">{s2 > 0 ? `$${s2.toFixed(2)}` : '--'}</span>
               </div>
             </div>
 

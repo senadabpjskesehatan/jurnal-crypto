@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   Trade,
   CapitalSettings,
@@ -14,6 +14,7 @@ import {
 } from './types';
 import { INITIAL_TRADES, DEFAULT_CAPITAL_SETTINGS, SAMPLE_DEMO_TRADES } from './data/initialData';
 import { computeJournalMetrics } from './utils/analytics';
+import { fetchLiveMarketTickers } from './utils/marketData';
 import { TechnicalAnalysisTab } from './components/TechnicalAnalysisTab';
 import { FundamentalAnalysisTab } from './components/FundamentalAnalysisTab';
 import { JournalTab } from './components/JournalTab';
@@ -99,33 +100,11 @@ export default function App() {
     } catch {}
   };
 
-  // 2. Real-time Market Data & News
-  const [marketData, setMarketData] = useState<MarketTicker[]>([
-    {
-      symbol: 'BTCUSDT',
-      coin: 'BTC',
-      lastPrice: 89450,
-      priceChange: 1820.5,
-      priceChangePercent: 2.08,
-      highPrice: 90200,
-      lowPrice: 87150,
-      volume: 38420,
-      quoteVolume: 3415000000,
-      updatedAt: new Date().toISOString(),
-    },
-    {
-      symbol: 'SOLUSDT',
-      coin: 'SOL',
-      lastPrice: 194.8,
-      priceChange: 7.2,
-      priceChangePercent: 3.84,
-      highPrice: 198.5,
-      lowPrice: 186.1,
-      volume: 5820100,
-      quoteVolume: 1120000000,
-      updatedAt: new Date().toISOString(),
-    },
-  ]);
+  // 2. Real-time Market Data & News (no stale hardcoded prices)
+  const [marketData, setMarketData] = useState<MarketTicker[]>([]);
+  const [isLoadingMarket, setIsLoadingMarket] = useState(true);
+  const [isWsLive, setIsWsLive] = useState(false);
+  const lastWsTickRef = useRef<number>(0);
 
   const [news, setNews] = useState<NewsArticle[]>([]);
   const [isLoadingNews, setIsLoadingNews] = useState(false);
@@ -185,39 +164,18 @@ export default function App() {
     return res.json();
   };
 
-  // Fetch Live Market Data (with direct Binance CORS fallback for pure static hosting)
+  // Fetch Live Market Data (Backend API -> Binance -> Kraken -> CoinGecko)
   const fetchMarketData = async () => {
+    setIsLoadingMarket(true);
     try {
-      const res = await fetch('/api/crypto/market-data');
-      const json = await safeJson(res);
-      if (json.data && Array.isArray(json.data)) {
-        setMarketData(json.data);
-        return;
+      const { tickers } = await fetchLiveMarketTickers();
+      if (tickers.length >= 2) {
+        setMarketData(tickers);
       }
-    } catch {
-      try {
-        const directRes = await fetch(
-          'https://api.binance.com/api/v3/ticker/24hr?symbols=["BTCUSDT","SOLUSDT"]'
-        );
-        if (directRes.ok) {
-          const data = await directRes.json();
-          const formatted: MarketTicker[] = data.map((item: any) => ({
-            symbol: item.symbol,
-            coin: item.symbol === 'BTCUSDT' ? 'BTC' : 'SOL',
-            lastPrice: parseFloat(item.lastPrice),
-            priceChange: parseFloat(item.priceChange),
-            priceChangePercent: parseFloat(item.priceChangePercent),
-            highPrice: parseFloat(item.highPrice),
-            lowPrice: parseFloat(item.lowPrice),
-            volume: parseFloat(item.volume),
-            quoteVolume: parseFloat(item.quoteVolume),
-            updatedAt: new Date().toISOString(),
-          }));
-          setMarketData(formatted);
-        }
-      } catch (err) {
-        console.warn('Market data fetch error:', err);
-      }
+    } catch (err) {
+      console.warn('Market data fetch error:', err);
+    } finally {
+      setIsLoadingMarket(false);
     }
   };
 
@@ -281,8 +239,83 @@ export default function App() {
   useEffect(() => {
     fetchMarketData();
     fetchNews();
-    const interval = setInterval(fetchMarketData, 25000); // Poll every 25s
-    return () => clearInterval(interval);
+
+    // Real-time MEXC Futures WebSocket stream for BTC_USDT & SOL_USDT
+    let ws: WebSocket | null = null;
+    let pingTimer: ReturnType<typeof setInterval> | null = null;
+    let disposed = false;
+
+    try {
+      ws = new WebSocket('wss://contract.mexc.com/edge');
+      ws.onopen = () => {
+        if (disposed || !ws) return;
+        setIsWsLive(true);
+        ws.send(JSON.stringify({ method: 'sub.ticker', param: { symbol: 'BTC_USDT' } }));
+        ws.send(JSON.stringify({ method: 'sub.ticker', param: { symbol: 'SOL_USDT' } }));
+        pingTimer = setInterval(() => {
+          if (ws && ws.readyState === WebSocket.OPEN) {
+            ws.send(JSON.stringify({ method: 'ping' }));
+          }
+        }, 15000);
+      };
+      ws.onmessage = (event) => {
+        if (disposed) return;
+        try {
+          const payload = JSON.parse(event.data);
+          if (payload?.channel !== 'push.ticker' || !payload?.data) return;
+          const d = payload.data;
+          if (d.symbol !== 'BTC_USDT' && d.symbol !== 'SOL_USDT') return;
+          const coin: 'BTC' | 'SOL' = d.symbol === 'BTC_USDT' ? 'BTC' : 'SOL';
+          const updatedTicker: MarketTicker = {
+            symbol: `${coin}USDT.P`,
+            coin,
+            lastPrice: Number(d.lastPrice || 0),
+            priceChange: Number(d.riseFallValue || 0),
+            priceChangePercent: Number(d.riseFallRate || 0) * 100,
+            highPrice: Number(d.high24Price || d.lastPrice || 0),
+            lowPrice: Number(d.lower24Price || d.lastPrice || 0),
+            volume: Number(d.volume24 || 0),
+            quoteVolume: Number(d.amount24 || 0),
+            updatedAt: new Date().toISOString(),
+          };
+          if (updatedTicker.lastPrice <= 0) return;
+          lastWsTickRef.current = Date.now();
+          setIsLoadingMarket(false);
+          setMarketData((prev) => {
+            const exists = prev.some((m) => m.coin === coin);
+            if (!exists) return [...prev, updatedTicker];
+            return prev.map((m) => (m.coin === coin ? updatedTicker : m));
+          });
+        } catch {
+          // Ignore malformed WS message
+        }
+      };
+      ws.onerror = () => {
+        if (!disposed) setIsWsLive(false);
+      };
+      ws.onclose = () => {
+        if (!disposed) setIsWsLive(false);
+        if (pingTimer) clearInterval(pingTimer);
+      };
+    } catch {
+      setIsWsLive(false);
+    }
+
+    // REST polling fallback every 10s when WebSocket hasn't ticked recently
+    const interval = setInterval(() => {
+      if (Date.now() - lastWsTickRef.current > 8000) {
+        fetchMarketData();
+      }
+    }, 10000);
+
+    return () => {
+      disposed = true;
+      clearInterval(interval);
+      if (pingTimer) clearInterval(pingTimer);
+      if (ws && ws.readyState <= WebSocket.OPEN) {
+        ws.close();
+      }
+    };
   }, []);
 
   // AI Fundamental Generator
@@ -521,40 +554,49 @@ export default function App() {
 
             {/* Live Prices Ticker Pills */}
             <div className="hidden md:flex items-center gap-2">
-              {btcTicker && (
-                <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-slate-900/90 border border-slate-800/80 text-xs">
-                  <span className="w-2 h-2 rounded-full bg-amber-400" />
-                  <span className="font-bold text-slate-300">BTC</span>
-                  <span className="font-mono-numbers font-bold text-white">
-                    ${btcTicker.lastPrice.toLocaleString(undefined, { minimumFractionDigits: 1 })}
-                  </span>
-                  <span
-                    className={`font-semibold flex items-center ${
-                      btcTicker.priceChangePercent >= 0 ? 'text-emerald-400' : 'text-rose-400'
-                    }`}
-                  >
-                    {btcTicker.priceChangePercent >= 0 ? '+' : ''}
-                    {btcTicker.priceChangePercent.toFixed(1)}%
-                  </span>
+              {!btcTicker && !solTicker ? (
+                <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-slate-900/90 border border-slate-800/80 text-xs text-slate-400">
+                  <RefreshCw className="w-3.5 h-3.5 animate-spin text-emerald-400" />
+                  <span>Memuat harga real-time...</span>
                 </div>
-              )}
+              ) : (
+                <>
+                  {btcTicker && (
+                    <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-slate-900/90 border border-slate-800/80 text-xs">
+                      <span className="w-2 h-2 rounded-full bg-amber-400" />
+                      <span className="font-bold text-slate-300">BTC</span>
+                      <span className="font-mono-numbers font-bold text-white">
+                        ${btcTicker.lastPrice.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                      </span>
+                      <span
+                        className={`font-semibold flex items-center ${
+                          btcTicker.priceChangePercent >= 0 ? 'text-emerald-400' : 'text-rose-400'
+                        }`}
+                      >
+                        {btcTicker.priceChangePercent >= 0 ? '+' : ''}
+                        {btcTicker.priceChangePercent.toFixed(2)}%
+                      </span>
+                    </div>
+                  )}
 
-              {solTicker && (
-                <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-slate-900/90 border border-slate-800/80 text-xs">
-                  <span className="w-2 h-2 rounded-full bg-purple-400" />
-                  <span className="font-bold text-slate-300">SOL</span>
-                  <span className="font-mono-numbers font-bold text-white">
-                    ${solTicker.lastPrice.toLocaleString(undefined, { minimumFractionDigits: 2 })}
-                  </span>
-                  <span
-                    className={`font-semibold flex items-center ${
-                      solTicker.priceChangePercent >= 0 ? 'text-emerald-400' : 'text-rose-400'
-                    }`}
-                  >
-                    {solTicker.priceChangePercent >= 0 ? '+' : ''}
-                    {solTicker.priceChangePercent.toFixed(1)}%
-                  </span>
-                </div>
+                  {solTicker && (
+                    <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-slate-900/90 border border-slate-800/80 text-xs">
+                      <span className="w-2 h-2 rounded-full bg-purple-400" />
+                      <span className="font-bold text-slate-300">SOL</span>
+                      <span className="font-mono-numbers font-bold text-white">
+                        ${solTicker.lastPrice.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                      </span>
+                      <span
+                        className={`font-semibold flex items-center ${
+                          solTicker.priceChangePercent >= 0 ? 'text-emerald-400' : 'text-rose-400'
+                        }`}
+                      >
+                        {solTicker.priceChangePercent >= 0 ? '+' : ''}
+                        {solTicker.priceChangePercent.toFixed(2)}%
+                      </span>
+                    </div>
+                  )}
+                </>
               )}
             </div>
 
@@ -664,6 +706,9 @@ export default function App() {
         {activeTab === 'TECHNICAL' && (
           <TechnicalAnalysisTab
             marketData={marketData}
+            isLoadingMarket={isLoadingMarket}
+            isWsLive={isWsLive}
+            onRefreshMarketData={fetchMarketData}
             onOpenTradeModalForCoin={handleOpenTradeModalForCoin}
             chartHeight={chartHeight}
             onChartHeightChange={handleChartHeightChange}
@@ -725,6 +770,7 @@ export default function App() {
             metrics={metrics}
             capitalSettings={capitalSettings}
             trades={trades}
+            marketData={marketData}
             isLoadingAi={isLoadingAiStrategy}
             onGenerateReport={generateAiStrategy}
           />
@@ -743,6 +789,7 @@ export default function App() {
         defaultCoin={modalCoin}
         defaultPrice={modalPrice}
         defaultReason={modalReason}
+        marketData={marketData}
       />
 
       {/* Footer */}

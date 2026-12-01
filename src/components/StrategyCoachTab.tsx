@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { Trade, CapitalSettings, JournalMetrics, AiStrategyReport } from '../types';
+import React, { useState, useEffect } from 'react';
+import { Trade, CapitalSettings, JournalMetrics, AiStrategyReport, MarketTicker } from '../types';
 import {
   Sparkles,
   ShieldCheck,
@@ -20,6 +20,7 @@ interface StrategyCoachTabProps {
   metrics: JournalMetrics;
   capitalSettings: CapitalSettings;
   trades: Trade[];
+  marketData?: MarketTicker[];
   isLoadingAi: boolean;
   onGenerateReport: () => void;
 }
@@ -29,13 +30,28 @@ export const StrategyCoachTab: React.FC<StrategyCoachTabProps> = ({
   metrics,
   capitalSettings,
   trades,
+  marketData = [],
   isLoadingAi,
   onGenerateReport,
 }) => {
+  const btcLivePrice = marketData.find((m) => m.coin === 'BTC')?.lastPrice || 0;
+
   // Built-in Position Sizing Calculator state
   const [calcRiskPercent, setCalcRiskPercent] = useState<number>(2); // 2% risk
-  const [calcEntryPrice, setCalcEntryPrice] = useState<number>(89450);
-  const [calcStopLoss, setCalcStopLoss] = useState<number>(87500);
+  const [calcEntryPrice, setCalcEntryPrice] = useState<number>(() =>
+    btcLivePrice > 0 ? parseFloat(btcLivePrice.toFixed(2)) : 0
+  );
+  const [calcStopLoss, setCalcStopLoss] = useState<number>(() =>
+    btcLivePrice > 0 ? parseFloat((btcLivePrice * 0.98).toFixed(2)) : 0
+  );
+  const [hasUserEditedCalc, setHasUserEditedCalc] = useState(false);
+
+  useEffect(() => {
+    if (!hasUserEditedCalc && btcLivePrice > 0 && calcEntryPrice === 0) {
+      setCalcEntryPrice(parseFloat(btcLivePrice.toFixed(2)));
+      setCalcStopLoss(parseFloat((btcLivePrice * 0.98).toFixed(2)));
+    }
+  }, [btcLivePrice, hasUserEditedCalc, calcEntryPrice]);
 
   // Position Sizing math
   const maxRiskAmountUSD = (capitalSettings.initialCapital + metrics.totalNetPnL) * (calcRiskPercent / 100);
@@ -266,7 +282,10 @@ export const StrategyCoachTab: React.FC<StrategyCoachTabProps> = ({
               type="number"
               step="any"
               value={calcEntryPrice}
-              onChange={(e) => setCalcEntryPrice(parseFloat(e.target.value) || 0)}
+              onChange={(e) => {
+                setHasUserEditedCalc(true);
+                setCalcEntryPrice(parseFloat(e.target.value) || 0);
+              }}
               className="w-full bg-slate-950 border border-slate-800 rounded-lg px-2.5 py-1.5 text-xs font-mono-numbers text-white"
             />
           </div>
@@ -279,7 +298,10 @@ export const StrategyCoachTab: React.FC<StrategyCoachTabProps> = ({
               type="number"
               step="any"
               value={calcStopLoss}
-              onChange={(e) => setCalcStopLoss(parseFloat(e.target.value) || 0)}
+              onChange={(e) => {
+                setHasUserEditedCalc(true);
+                setCalcStopLoss(parseFloat(e.target.value) || 0);
+              }}
               className="w-full bg-slate-950 border border-rose-500/30 rounded-lg px-2.5 py-1.5 text-xs font-mono-numbers text-rose-300"
             />
           </div>

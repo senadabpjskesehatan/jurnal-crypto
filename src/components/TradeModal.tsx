@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Trade, CoinSymbol, PositionType, TradeStatus } from '../types';
+import { Trade, CoinSymbol, PositionType, TradeStatus, MarketTicker } from '../types';
 import { calculateTradePnL, calculateRiskReward } from '../utils/analytics';
 import {
   X,
@@ -23,6 +23,7 @@ interface TradeModalProps {
   defaultCoin?: 'BTC' | 'SOL';
   defaultPrice?: number;
   defaultReason?: string;
+  marketData?: MarketTicker[];
 }
 
 const PRESET_REASONS = [
@@ -55,11 +56,17 @@ export const TradeModal: React.FC<TradeModalProps> = ({
   defaultCoin = 'BTC',
   defaultPrice,
   defaultReason = '',
+  marketData = [],
 }) => {
+  const getLivePriceForCoin = (target: CoinSymbol) => {
+    const found = marketData.find((m) => m.coin === target);
+    return found ? parseFloat(found.lastPrice.toFixed(2)) : 0;
+  };
+
   const [coin, setCoin] = useState<CoinSymbol>(defaultCoin);
   const [type, setType] = useState<PositionType>('LONG');
   const [status, setStatus] = useState<TradeStatus>('OPEN');
-  const [entryPrice, setEntryPrice] = useState<number>(defaultPrice || (defaultCoin === 'BTC' ? 89450 : 194.8));
+  const [entryPrice, setEntryPrice] = useState<number>(defaultPrice || getLivePriceForCoin(defaultCoin));
   const [exitPrice, setExitPrice] = useState<number | undefined>(undefined);
   const [stopLoss, setStopLoss] = useState<number>(0);
   const [takeProfit, setTakeProfit] = useState<number>(0);
@@ -72,6 +79,21 @@ export const TradeModal: React.FC<TradeModalProps> = ({
   const [customReason, setCustomReason] = useState<string>('');
   const [feedback, setFeedback] = useState<string>('');
   const [pnlManual, setPnlManual] = useState<number | null>(null);
+
+  const applyDefaultSlTp = (priceVal: number, posType: PositionType) => {
+    if (priceVal <= 0) {
+      setStopLoss(0);
+      setTakeProfit(0);
+      return;
+    }
+    if (posType === 'LONG') {
+      setStopLoss(parseFloat((priceVal * 0.985).toFixed(2)));
+      setTakeProfit(parseFloat((priceVal * 1.03).toFixed(2)));
+    } else {
+      setStopLoss(parseFloat((priceVal * 1.015).toFixed(2)));
+      setTakeProfit(parseFloat((priceVal * 0.97).toFixed(2)));
+    }
+  };
 
   // Initialize form when editing or modal opens
   useEffect(() => {
@@ -93,21 +115,10 @@ export const TradeModal: React.FC<TradeModalProps> = ({
       setFeedback(editingTrade.feedback || '');
       setPnlManual(editingTrade.pnl);
     } else {
-      const initPrice = defaultPrice || (defaultCoin === 'BTC' ? 89450 : 194.8);
+      const initPrice = defaultPrice && defaultPrice > 0 ? defaultPrice : getLivePriceForCoin(defaultCoin);
       setCoin(defaultCoin);
       setEntryPrice(initPrice);
-      // Auto default SL & TP with 1:2 R:R
-      if (type === 'LONG') {
-        const sl = parseFloat((initPrice * 0.985).toFixed(2));
-        const tp = parseFloat((initPrice * 1.03).toFixed(2));
-        setStopLoss(sl);
-        setTakeProfit(tp);
-      } else {
-        const sl = parseFloat((initPrice * 1.015).toFixed(2));
-        const tp = parseFloat((initPrice * 0.97).toFixed(2));
-        setStopLoss(sl);
-        setTakeProfit(tp);
-      }
+      applyDefaultSlTp(initPrice, type);
       setExitPrice(undefined);
       setStatus('OPEN');
       setMargin(400);
@@ -121,6 +132,17 @@ export const TradeModal: React.FC<TradeModalProps> = ({
       setPnlManual(null);
     }
   }, [editingTrade, isOpen, defaultCoin, defaultPrice, defaultReason]);
+
+  // If modal opened before live prices arrived, fill once marketData loads
+  useEffect(() => {
+    if (isOpen && !editingTrade && entryPrice <= 0) {
+      const live = getLivePriceForCoin(coin);
+      if (live > 0) {
+        setEntryPrice(live);
+        applyDefaultSlTp(live, type);
+      }
+    }
+  }, [marketData, isOpen, editingTrade, coin, entryPrice, type]);
 
   if (!isOpen) return null;
 
@@ -262,7 +284,11 @@ export const TradeModal: React.FC<TradeModalProps> = ({
                   type="button"
                   onClick={() => {
                     setCoin('BTC');
-                    if (!editingTrade) setEntryPrice(89450);
+                    if (!editingTrade) {
+                      const live = getLivePriceForCoin('BTC');
+                      setEntryPrice(live);
+                      applyDefaultSlTp(live, type);
+                    }
                   }}
                   className={`flex items-center justify-center gap-1.5 py-2 rounded-xl text-xs font-bold transition-all ${
                     coin === 'BTC'
@@ -276,7 +302,11 @@ export const TradeModal: React.FC<TradeModalProps> = ({
                   type="button"
                   onClick={() => {
                     setCoin('SOL');
-                    if (!editingTrade) setEntryPrice(194.8);
+                    if (!editingTrade) {
+                      const live = getLivePriceForCoin('SOL');
+                      setEntryPrice(live);
+                      applyDefaultSlTp(live, type);
+                    }
                   }}
                   className={`flex items-center justify-center gap-1.5 py-2 rounded-xl text-xs font-bold transition-all ${
                     coin === 'SOL'

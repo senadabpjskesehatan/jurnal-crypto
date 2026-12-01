@@ -31,65 +31,176 @@ if (apiKey) {
   });
 }
 
-// 1. API: Live Market Data for BTC & SOL
+// 1. API: Live Market Data for BTC & SOL Futures (MEXC Futures -> Binance Futures/Spot -> Kraken -> CoinGecko)
 app.get('/api/crypto/market-data', async (_req, res) => {
-  try {
-    // Fetch from Binance public 24hr ticker API
-    const binanceUrl = 'https://api.binance.com/api/v3/ticker/24hr?symbols=["BTCUSDT","SOLUSDT"]';
+  const fetchWithTimeout = async (url: string, ms = 4000) => {
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 4000);
+    const timeout = setTimeout(() => controller.abort(), ms);
+    try {
+      return await fetch(url, {
+        signal: controller.signal,
+        headers: { Accept: 'application/json' },
+      });
+    } finally {
+      clearTimeout(timeout);
+    }
+  };
 
-    const response = await fetch(binanceUrl, { signal: controller.signal });
-    clearTimeout(timeout);
-
-    if (response.ok) {
-      const data = await response.json();
-      const formatted = data.map((item: any) => ({
-        symbol: item.symbol,
-        coin: item.symbol === 'BTCUSDT' ? 'BTC' : 'SOL',
-        lastPrice: parseFloat(item.lastPrice),
-        priceChange: parseFloat(item.priceChange),
-        priceChangePercent: parseFloat(item.priceChangePercent),
-        highPrice: parseFloat(item.highPrice),
-        lowPrice: parseFloat(item.lowPrice),
-        volume: parseFloat(item.volume),
-        quoteVolume: parseFloat(item.quoteVolume),
-        updatedAt: new Date().toISOString(),
-      }));
-      return res.json({ success: true, data: formatted });
+  // Provider 1: MEXC Perpetual Futures (BTC_USDT & SOL_USDT)
+  try {
+    const [btcMexcRes, solMexcRes] = await Promise.all([
+      fetchWithTimeout('https://contract.mexc.com/api/v1/contract/ticker?symbol=BTC_USDT', 3500),
+      fetchWithTimeout('https://contract.mexc.com/api/v1/contract/ticker?symbol=SOL_USDT', 3500),
+    ]);
+    if (btcMexcRes.ok && solMexcRes.ok) {
+      const [btcMexc, solMexc] = await Promise.all([btcMexcRes.json(), solMexcRes.json()]);
+      if (btcMexc?.success && btcMexc?.data && solMexc?.success && solMexc?.data) {
+        const mapMexc = (d: any, coin: 'BTC' | 'SOL') => ({
+          symbol: `${coin}USDT.P`,
+          coin,
+          lastPrice: Number(d.lastPrice || 0),
+          priceChange: Number(d.riseFallValue || 0),
+          priceChangePercent: Number(d.riseFallRate || 0) * 100,
+          highPrice: Number(d.high24Price || d.lastPrice || 0),
+          lowPrice: Number(d.lower24Price || d.lastPrice || 0),
+          volume: Number(d.volume24 || 0),
+          quoteVolume: Number(d.amount24 || 0),
+          updatedAt: new Date().toISOString(),
+        });
+        const formatted = [mapMexc(btcMexc.data, 'BTC'), mapMexc(solMexc.data, 'SOL')];
+        if (formatted[0].lastPrice > 0 && formatted[1].lastPrice > 0) {
+          return res.json({ success: true, source: 'mexc-futures', data: formatted });
+        }
+      }
     }
   } catch (err) {
-    console.warn('Binance API fetch failed, fallback to simulated realtime rates:', err);
+    console.warn('MEXC Futures API fetch failed:', err);
   }
 
-  // High-fidelity fallback based on current market baseline
-  const fallback = [
-    {
-      symbol: 'BTCUSDT',
-      coin: 'BTC',
-      lastPrice: 89450.00,
-      priceChange: 1820.50,
-      priceChangePercent: 2.08,
-      highPrice: 90200.00,
-      lowPrice: 87150.00,
-      volume: 38420.5,
-      quoteVolume: 3415000000,
-      updatedAt: new Date().toISOString(),
-    },
-    {
-      symbol: 'SOLUSDT',
-      coin: 'SOL',
-      lastPrice: 194.80,
-      priceChange: 7.20,
-      priceChangePercent: 3.84,
-      highPrice: 198.50,
-      lowPrice: 186.10,
-      volume: 5820100.0,
-      quoteVolume: 1120000000,
-      updatedAt: new Date().toISOString(),
-    },
+  // Provider 2 & 3: Binance Futures & Spot Fallbacks
+  const binanceEndpoints = [
+    'https://fapi.binance.com/fapi/v1/ticker/24hr',
+    'https://api.binance.com/api/v3/ticker/24hr?symbols=["BTCUSDT","SOLUSDT"]',
+    'https://api.binance.us/api/v3/ticker/24hr?symbols=["BTCUSDT","SOLUSDT"]',
   ];
-  return res.json({ success: true, data: fallback, isFallback: true });
+
+  for (const endpoint of binanceEndpoints) {
+    try {
+      const response = await fetchWithTimeout(endpoint, 3500);
+      if (response.ok) {
+        const raw = await response.json();
+        const data = Array.isArray(raw)
+          ? raw.filter((item: any) => item.symbol === 'BTCUSDT' || item.symbol === 'SOLUSDT')
+          : [];
+        if (data.length >= 2) {
+          const formatted = data.map((item: any) => ({
+            symbol: `${item.symbol}.P`,
+            coin: item.symbol === 'BTCUSDT' ? 'BTC' : 'SOL',
+            lastPrice: parseFloat(item.lastPrice),
+            priceChange: parseFloat(item.priceChange),
+            priceChangePercent: parseFloat(item.priceChangePercent),
+            highPrice: parseFloat(item.highPrice),
+            lowPrice: parseFloat(item.lowPrice),
+            volume: parseFloat(item.volume),
+            quoteVolume: parseFloat(item.quoteVolume),
+            updatedAt: new Date().toISOString(),
+          }));
+          return res.json({ success: true, source: 'binance', data: formatted });
+        }
+      }
+    } catch (err) {
+      console.warn(`Binance endpoint failed (${endpoint}):`, err);
+    }
+  }
+
+  // Provider 4: Kraken Public API
+  try {
+    const krakenRes = await fetchWithTimeout(
+      'https://api.kraken.com/0/public/Ticker?pair=XBTUSD,SOLUSD',
+      4000
+    );
+    if (krakenRes.ok) {
+      const krakenJson = await krakenRes.json();
+      const result = krakenJson?.result;
+      if (result) {
+        const btcRaw = result.XXBTZUSD || result.XBTUSD;
+        const solRaw = result.SOLUSD;
+        if (btcRaw && solRaw) {
+          const mapKraken = (raw: any, coin: 'BTC' | 'SOL') => {
+            const lastPrice = parseFloat(raw.c?.[0] || '0');
+            const openPrice = parseFloat(raw.o || '0');
+            const priceChange = openPrice > 0 ? lastPrice - openPrice : 0;
+            const priceChangePercent = openPrice > 0 ? (priceChange / openPrice) * 100 : 0;
+            const highPrice = parseFloat(raw.h?.[1] || raw.h?.[0] || String(lastPrice));
+            const lowPrice = parseFloat(raw.l?.[1] || raw.l?.[0] || String(lastPrice));
+            const volume = parseFloat(raw.v?.[1] || raw.v?.[0] || '0');
+            const vwap = parseFloat(raw.p?.[1] || raw.p?.[0] || String(lastPrice));
+            return {
+              symbol: `${coin}USDT.P`,
+              coin,
+              lastPrice,
+              priceChange,
+              priceChangePercent,
+              highPrice,
+              lowPrice,
+              volume,
+              quoteVolume: volume * vwap,
+              updatedAt: new Date().toISOString(),
+            };
+          };
+          return res.json({
+            success: true,
+            source: 'kraken',
+            data: [mapKraken(btcRaw, 'BTC'), mapKraken(solRaw, 'SOL')],
+          });
+        }
+      }
+    }
+  } catch (err) {
+    console.warn('Kraken API fetch failed:', err);
+  }
+
+  // Provider 5: CoinGecko Markets API
+  try {
+    const cgRes = await fetchWithTimeout(
+      'https://api.coingecko.com/api/v3/coins/markets?vs_currency=usd&ids=bitcoin,solana',
+      4500
+    );
+    if (cgRes.ok) {
+      const cgJson = await cgRes.json();
+      if (Array.isArray(cgJson) && cgJson.length >= 2) {
+        const formatted = cgJson
+          .map((item: any) => {
+            const coin = item.id === 'bitcoin' ? 'BTC' : item.id === 'solana' ? 'SOL' : null;
+            if (!coin) return null;
+            return {
+              symbol: `${coin}USDT.P`,
+              coin,
+              lastPrice: Number(item.current_price || 0),
+              priceChange: Number(item.price_change_24h || 0),
+              priceChangePercent: Number(item.price_change_percentage_24h || 0),
+              highPrice: Number(item.high_24h || item.current_price || 0),
+              lowPrice: Number(item.low_24h || item.current_price || 0),
+              volume: Number(item.total_volume || 0) / Math.max(Number(item.current_price || 1), 1),
+              quoteVolume: Number(item.total_volume || 0),
+              updatedAt: new Date().toISOString(),
+            };
+          })
+          .filter(Boolean);
+        if (formatted.length >= 2) {
+          return res.json({ success: true, source: 'coingecko', data: formatted });
+        }
+      }
+    }
+  } catch (err) {
+    console.warn('CoinGecko API fetch failed:', err);
+  }
+
+  return res.status(503).json({
+    success: false,
+    data: [],
+    error: 'Tidak dapat mengambil harga pasar real-time dari server',
+  });
 });
 
 // 2. API: Live News for BTC & SOL
