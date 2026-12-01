@@ -1,0 +1,6 @@
+{
+  "name": "Crypto Trading Analytics & Journal (BTC & SOL)",
+  "description": "Platform analisa trading crypto profesional dengan grafik teknikal TradingView BTC & SOL, analisa fundamental berita terkini bertenaga AI, jurnal trading terpadu dengan pelacakan modal otomatis, dashboard performa harian/mingguan/bulanan, dan rekomendasi perbaikan strategi.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

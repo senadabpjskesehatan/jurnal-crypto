@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="id" class="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Crypto Trading Analytics & Journal (BTC & SOL)</title>
+    <meta name="description" content="Platform analisa trading crypto profesional dengan grafik teknikal TradingView BTC & SOL, analisa fundamental berita terkini bertenaga AI, jurnal trading terpadu dengan pelacakan modal otomatis, dashboard performa harian/mingguan/bulanan, dan rekomendasi perbaikan strategi." />
+    <meta property="og:title" content="Crypto Trading Analytics & Journal (BTC & SOL)" />
+    <meta property="og:description" content="Platform analisa trading crypto profesional dengan grafik teknikal TradingView BTC & SOL, analisa fundamental berita terkini bertenaga AI, jurnal trading terpadu dengan pelacakan modal otomatis, dashboard performa harian/mingguan/bulanan, dan rekomendasi perbaikan strategi." />
+    <meta property="og:type" content="website" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <script>
+      (function() {
+        var suppress = function(val) {
+          if (!val) return false;
+          var s = String(val);
+          return s.indexOf('WebSocket') !== -1 ||
+                 s.indexOf('@vite/client') !== -1 ||
+                 s.indexOf('createWebSocketModuleRunnerTransport') !== -1 ||
+                 s.indexOf('tradingview.com') !== -1;
+        };
+        window.addEventListener('error', function(e) {
+          if (suppress(e.message) || suppress(e.filename) || (e.error && suppress(e.error.stack || e.error.message))) {
+            e.preventDefault();
+            e.stopPropagation();
+            return true;
+          }
+        }, true);
+        window.addEventListener('unhandledrejection', function(e) {
+          var reason = e.reason;
+          if (suppress(reason && (reason.stack || reason.message) ? (reason.stack || reason.message) : reason)) {
+            e.preventDefault();
+            e.stopPropagation();
+          }
+        }, true);
+      })();
+    </script>
+  </head>
+  <body class="bg-slate-950 text-slate-100 antialiased selection:bg-emerald-500 selection:text-slate-950 min-h-screen">
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
+
